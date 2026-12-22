@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Debtor Khata</title>
+<title>My Khata</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#9d1f2c">
@@ -33,11 +33,13 @@ summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;font-
 .row button{width:auto;padding:2px 8px;font-size:.85rem}
 .borrow{color:var(--red)}.pay{color:var(--green)}
 p{color:var(--mute);margin:8px 0}
+[aria-pressed=true]{border:2px solid var(--red);font-weight:700}
 </style>
 </head>
 <body>
 <main>
-<header><h1>Debtor Khata · उधारो खाता</h1><div id="total">रू 0</div><div>total still to receive</div></header>
+<header><h1>My Khata · मेरो खाता</h1><div id="total">रू 0</div><div id="sub">total still to receive</div></header>
+<p style="display:flex;gap:8px"><button id="tabD" aria-pressed="true">Debtors</button><button id="tabC" aria-pressed="false">Creditors</button></p>
 <h2>Add an entry</h2>
 <form id="f">
 <input class="w" id="name" list="names" placeholder="Debtor’s name" aria-label="Debtor’s name" required maxlength="60"><datalist id="names"></datalist>
@@ -52,7 +54,7 @@ p{color:var(--mute);margin:8px 0}
 <p><button id="auth">Sign in with Google</button></p>
 <p><button id="csv">Download CSV backup</button></p>
 <p id="msg" role="status">Sign in to see your records.</p>
-<h2>Debtors</h2>
+<h2 id="head">Debtors</h2>
 <input id="search" placeholder="Search by name" aria-label="Search by name">
 <div id="list"></div>
 </main>
@@ -80,11 +82,11 @@ function validDate(y,m,d){
   if(!ND)return true;
   try{const n=new ND(y,m-1,d);return n.getDate()===d&&n.getMonth()===m-1}catch(e){return false}
 }
-let rows=[],put,del,editing=null;
+let rows=[],put,del,editing=null,book='debtor';
 function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
 function render(){
   const g=new Map();
-  for(const r of rows){const k=r.name.trim().toLowerCase();if(!g.has(k))g.set(k,{name:r.name,bal:0,items:[]});const c=g.get(k);c.items.push(r);c.bal+=(r.type==='borrow'?1:-1)*Math.round(r.amount*100)}
+  for(const r of rows.filter(r=>(r.book||'debtor')===book)){const k=r.name.trim().toLowerCase();if(!g.has(k))g.set(k,{name:r.name,bal:0,items:[]});const c=g.get(k);c.items.push(r);c.bal+=(r.type==='borrow'?1:-1)*Math.round(r.amount*100)}
   const all=[...g.values()].sort((a,b)=>b.bal-a.bal);
   $('total').textContent=rs(all.reduce((s,c)=>s+Math.max(c.bal,0),0)/100);
   $('names').replaceChildren(...all.map(c=>new Option(c.name)));
@@ -106,9 +108,21 @@ function render(){
     });
     return box;
   });
-  $('list').replaceChildren(...out.length?out:[el('p',rows.length?'No debtor matches that name.':'No records yet. Add your first entry above.')]);
+  $('list').replaceChildren(...out.length?out:[el('p',q?'No name matches.':'No records yet. Add your first entry above.')]);
 }
 $('search').oninput=render;
+function setBook(b){
+  book=b;const c=b==='creditor';
+  editing=null;$('f').reset();setToday();$('save').textContent='Save entry';$('search').value='';
+  $('tabD').setAttribute('aria-pressed',!c);$('tabC').setAttribute('aria-pressed',c);
+  $('head').textContent=c?'Creditors':'Debtors';
+  $('sub').textContent=c?'total still to pay':'total still to receive';
+  $('name').placeholder=c?'Creditor’s name':'Debtor’s name';$('name').setAttribute('aria-label',$('name').placeholder);
+  $('type').options[0].text=c?'I borrowed / took on credit':'I lent / sold on credit';
+  $('type').options[1].text=c?'I paid back':'They paid me back';
+  render();
+}
+$('tabD').onclick=()=>setBook('debtor');$('tabC').onclick=()=>setBook('creditor');
 $('f').onsubmit=async e=>{
   e.preventDefault();
   const y=+$('y').value,m=+$('m').value,d=+$('d').value,name=$('name').value.trim(),amount=+$('amount').value;
@@ -116,7 +130,7 @@ $('f').onsubmit=async e=>{
   if(!validDate(y,m,d)){$('msg').textContent=MONTHS[m-1]+' '+y+' has no day '+d+'. Pick another day.';return}
   $('save').disabled=true;
   try{
-    await put(editing||Date.now().toString(36)+Math.random().toString(36).slice(2,6),{phone:$('phone').value.trim(),due:$('due').value.trim(),name,amount,type:$('type').value,date:y+'-'+pad(m)+'-'+pad(d),note:$('note').value.trim()});
+    await put(editing||Date.now().toString(36)+Math.random().toString(36).slice(2,6),{book,phone:$('phone').value.trim(),due:$('due').value.trim(),name,amount,type:$('type').value,date:y+'-'+pad(m)+'-'+pad(d),note:$('note').value.trim()});
     $('f').reset();setToday();editing=null;$('save').textContent='Save entry';$('msg').textContent='Entry saved.';
   }catch(x){$('msg').textContent='Could not save. Check your connection and try again.'}
   $('save').disabled=false;
@@ -124,9 +138,9 @@ $('f').onsubmit=async e=>{
 function ready(text){$('save').disabled=false;$('msg').textContent=text;render()}
 $('csv').onclick=()=>{
   const q=v=>{let t=String(v??'');if(/^[=+\-@]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
-  const lines=[['Date (BS)','Name','Type','Amount','Note','Phone','Due'],...rows.map(r=>[r.date,r.name,r.type==='borrow'?'Lent':'Received',r.amount,r.note,r.phone,r.due])];
+  const lines=[['Date (BS)','Book','Name','Type','Amount','Note','Phone','Due'],...rows.map(r=>[r.date,r.book||'debtor',r.name,r.type==='pay'?((r.book==='creditor')?'Paid':'Received'):((r.book==='creditor')?'Borrowed':'Lent'),r.amount,r.note,r.phone,r.due])];
   const link=el('a');link.href=URL.createObjectURL(new Blob(['\ufeff'+lines.map(l=>l.map(q).join(',')).join('\n')],{type:'text/csv'}));
-  link.download='debtors.csv';link.click();
+  link.download='khata.csv';link.click();
 };
 const app=initializeApp(firebaseConfig),auth=getAuth(app);
 const db=initializeFirestore(app,{localCache:persistentLocalCache()});
