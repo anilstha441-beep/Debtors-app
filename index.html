@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Creditor Khata</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#9d1f2c">
+<link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f0;--card:#fff;--ink:#17231f;--mute:#586761;--line:#c5d2cc;--red:#9d1f2c;--on:#fff;--green:#17694a;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101715;--card:#19221f;--ink:#e8efec;--mute:#9db0a8;--line:#34443e;--red:#e0707b;--on:#1b0a0c;--green:#64c9a0;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101715;--card:#19221f;--ink:#e8efec;--mute:#9db0a8;--line:#34443e;--red:#e0707b;--on:#1b0a0c;--green:#64c9a0;color-scheme:dark}
+*{box-sizing:border-box}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Mukta,system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px}
+header{background:var(--red);color:var(--on);border-radius:4px 14px 14px 4px;padding:14px 18px;border-left:8px double var(--on)}
+h1{font-size:1.1rem;margin:0}
+#total{font-size:2.2rem;font-weight:700}
+h2{font-size:1.1rem;margin:22px 0 8px}
+form{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px;min-width:0;width:100%}
+.w{grid-column:1/-1}
+button{cursor:pointer}
+#save{background:var(--red);color:var(--on);font-weight:700;border:0}
+button:disabled{opacity:.5}
+details{background:var(--card);border-bottom:1px solid var(--line);padding:10px 12px}
+summary{cursor:pointer;display:flex;justify-content:space-between;gap:10px;font-weight:600}
+.row{display:flex;gap:8px;align-items:center;border-top:1px dashed var(--line);padding:7px 0}
+.row span{flex:1;overflow-wrap:anywhere}
+.row button{width:auto;padding:2px 8px;font-size:.85rem}
+.borrow{color:var(--red)}.pay{color:var(--green)}
+p{color:var(--mute);margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Debtor Khata · उधारो खाता</h1><div id="total">रू 0</div><div>total still to receive</div></header>
+<h2>Add an entry</h2>
+<form id="f">
+<input class="w" id="name" list="names" placeholder="Debtor’s name" aria-label="Debtor’s name" required maxlength="60"><datalist id="names"></datalist>
+<select class="w" id="type" aria-label="Type"><option value="borrow">I lent / sold on credit</option><option value="pay">They paid me back</option></select>
+<input class="w" id="amount" type="number" min="0.01" step="0.01" placeholder="Amount (रू)" aria-label="Amount" required>
+<select id="y" aria-label="Year (BS)"></select><select id="m" aria-label="Month"></select><select id="d" aria-label="Day"></select>
+<input class="w" id="note" placeholder="Note (optional)" aria-label="Note" maxlength="120">
+<input class="w" id="phone" type="tel" placeholder="Phone (optional)" aria-label="Phone" maxlength="20">
+<input class="w" id="due" placeholder="Due date BS, e.g. 2083-10-15 (optional)" aria-label="Due date" pattern="20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[0-2])">
+<button class="w" id="save" disabled>Save entry</button>
+</form>
+<p><button id="auth">Sign in with Google</button></p>
+<p><button id="csv">Download CSV backup</button></p>
+<p id="msg" role="status">Sign in to see your records.</p>
+<h2>Debtors</h2>
+<input id="search" placeholder="Search by name" aria-label="Search by name">
+<div id="list"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/nepali-date-converter@3.3.4/dist/nepali-date-converter.umd.js"></script>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js';
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
+import {initializeFirestore,persistentLocalCache,collection,doc,setDoc,deleteDoc,onSnapshot} from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js';
+import {firebaseConfig} from './config.js';
+const $=id=>document.getElementById(id);
+const MONTHS=['Baisakh','Jestha','Ashadh','Shrawan','Bhadra','Ashwin','Kartik','Mangsir','Poush','Magh','Falgun','Chaitra'];
+const ND=window.NepaliDate&&(window.NepaliDate.default||window.NepaliDate);
+const pad=n=>String(n).padStart(2,'0');
+const rs=n=>'रू '+n.toLocaleString('en-IN',{maximumFractionDigits:2});
+function opt(sel,v,t){sel.add(new Option(t,v))}
+for(let y=2070;y<=2090;y++)opt($('y'),y,y+' BS');
+MONTHS.forEach((t,i)=>opt($('m'),i+1,t));
+for(let d=1;d<=32;d++)opt($('d'),d,d);
+let today={y:2083,m:9,d:7};
+try{const n=new ND(new Date());today={y:n.getYear(),m:n.getMonth()+1,d:n.getDate()}}catch(e){}
+function setToday(){$('y').value=today.y;$('m').value=today.m;$('d').value=today.d}
+setToday();
+function validDate(y,m,d){
+  if(!ND)return true;
+  try{const n=new ND(y,m-1,d);return n.getDate()===d&&n.getMonth()===m-1}catch(e){return false}
+}
+let rows=[],put,del,editing=null;
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function render(){
+  const g=new Map();
+  for(const r of rows){const k=r.name.trim().toLowerCase();if(!g.has(k))g.set(k,{name:r.name,bal:0,items:[]});const c=g.get(k);c.items.push(r);c.bal+=(r.type==='borrow'?1:-1)*Math.round(r.amount*100)}
+  const all=[...g.values()].sort((a,b)=>b.bal-a.bal);
+  $('total').textContent=rs(all.reduce((s,c)=>s+Math.max(c.bal,0),0)/100);
+  $('names').replaceChildren(...all.map(c=>new Option(c.name)));
+  const open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.dataset.k));
+  const q=$('search').value.trim().toLowerCase();
+  const out=all.filter(c=>c.name.toLowerCase().includes(q)).map(c=>{
+    const k=c.name.trim().toLowerCase(),box=el('details'),s=el('summary');
+    box.dataset.k=k;box.open=open.has(k);
+    s.append(el('span',c.name),el('span',c.bal>0?rs(c.bal/100):c.bal<0?'Overpaid '+rs(-c.bal/100):'Cleared',c.bal>0?'borrow':'pay'));
+    box.append(s);
+    c.items.sort((a,b)=>b.date.localeCompare(a.date)).forEach(r=>{
+      const row=el('div',null,'row'),b=el('button','Delete');
+      b.onclick=async()=>{if(b.textContent==='Delete'){b.textContent='Tap to confirm';return}
+        try{await del(r.id)}catch(e){$('msg').textContent='Could not delete. Try again.'}};
+      const ed=el('button','Edit');
+      ed.onclick=()=>{editing=r.id;for(const k of ['name','type','amount','note','phone','due'])$(k).value=r[k]??'';const [yy,mm,dd]=r.date.split('-').map(Number);$('y').value=yy;$('m').value=mm;$('d').value=dd;$('save').textContent='Update entry';$('f').scrollIntoView()};
+      row.append(el('span',r.date+(r.note?' — '+r.note:'')+(r.due?' · due '+r.due:'')+(r.phone?' · '+r.phone:'')),ed,el('strong',(r.type==='borrow'?'+':'−')+rs(r.amount),r.type),b);
+      box.append(row);
+    });
+    return box;
+  });
+  $('list').replaceChildren(...out.length?out:[el('p',rows.length?'No debtor matches that name.':'No records yet. Add your first entry above.')]);
+}
+$('search').oninput=render;
+$('f').onsubmit=async e=>{
+  e.preventDefault();
+  const y=+$('y').value,m=+$('m').value,d=+$('d').value,name=$('name').value.trim(),amount=+$('amount').value;
+  if(!name||!(amount>0))return;
+  if(!validDate(y,m,d)){$('msg').textContent=MONTHS[m-1]+' '+y+' has no day '+d+'. Pick another day.';return}
+  $('save').disabled=true;
+  try{
+    await put(editing||Date.now().toString(36)+Math.random().toString(36).slice(2,6),{phone:$('phone').value.trim(),due:$('due').value.trim(),name,amount,type:$('type').value,date:y+'-'+pad(m)+'-'+pad(d),note:$('note').value.trim()});
+    $('f').reset();setToday();editing=null;$('save').textContent='Save entry';$('msg').textContent='Entry saved.';
+  }catch(x){$('msg').textContent='Could not save. Check your connection and try again.'}
+  $('save').disabled=false;
+};
+function ready(text){$('save').disabled=false;$('msg').textContent=text;render()}
+$('csv').onclick=()=>{
+  const q=v=>{let t=String(v??'');if(/^[=+\-@]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"'};
+  const lines=[['Date (BS)','Name','Type','Amount','Note','Phone','Due'],...rows.map(r=>[r.date,r.name,r.type==='borrow'?'Lent':'Received',r.amount,r.note,r.phone,r.due])];
+  const link=el('a');link.href=URL.createObjectURL(new Blob(['\ufeff'+lines.map(l=>l.map(q).join(',')).join('\n')],{type:'text/csv'}));
+  link.download='debtors.csv';link.click();
+};
+const app=initializeApp(firebaseConfig),auth=getAuth(app);
+const db=initializeFirestore(app,{localCache:persistentLocalCache()});
+let stop;
+$('auth').onclick=()=>(auth.currentUser?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider()))
+  .catch(e=>$('msg').textContent='Sign-in failed: '+e.code);
+onAuthStateChanged(auth,user=>{
+  stop?.();rows=[];editing=null;$('f').reset();setToday();$('save').textContent='Save entry';render();$('save').disabled=true;
+  $('auth').textContent=user?'Sign out':'Sign in with Google';
+  if(!user){$('msg').textContent='Sign in to see your records.';return}
+  const col=collection(db,'users',user.uid,'entries');
+  // Not awaited: offline writes are queued and sync later
+  const fail=()=>$('msg').textContent='The database refused the change. Check your Firestore rules.';
+  put=async(id,v)=>{setDoc(doc(col,id),v).catch(fail)};
+  del=async id=>{deleteDoc(doc(col,id)).catch(fail)};
+  stop=onSnapshot(col,s=>{rows=s.docs.map(x=>({id:x.id,...x.data()}));ready('Signed in as '+user.email)},fail);
+});
+</script>
+</body>
+</html>
